@@ -194,6 +194,23 @@ class LibraryRepository(
 
     suspend fun removeItem(itemId: Long) = items.delete(itemId)
 
+    /**
+     * Przenosi film do innej playlisty razem z jego ustawieniami z tej playlisty
+     * (petla, liczba powtorzen) - laduje na koncu. Gdy tam juz jest, zostaje
+     * tamten wpis, a stad film tylko znika. Zwraca false w tym drugim przypadku.
+     */
+    suspend fun moveItemToPlaylist(itemId: Long, targetPlaylistId: Long): Boolean = db.withTransaction {
+        val entry = items.entry(itemId) ?: return@withTransaction false
+        val already = items.countIn(targetPlaylistId, entry.track.id) > 0
+        if (!already) {
+            items.insert(
+                entry.item.copy(id = 0L, playlistId = targetPlaylistId, position = items.nextPosition(targetPlaylistId))
+            )
+        }
+        items.delete(itemId)
+        !already
+    }
+
     suspend fun deleteTrack(trackId: String) = tracks.delete(trackId)
 
     // ---------- petle ----------

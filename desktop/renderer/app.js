@@ -185,6 +185,7 @@ function renderHead() {
   $('#auto-advance').checked = s.autoAdvance;
   $('#plays-stepper').hidden = !s.autoAdvance;
   $('#plays-count').textContent = s.playsPerItem;
+  $('#act-move').hidden = !p;
 }
 
 function showEmpty() {
@@ -491,6 +492,8 @@ function renderList() {
             </span>
             <span class="row-tools">
               <button data-act="loop" data-i="${i}" title="Ustaw pętlę">${icon('repeat')}</button>
+              <button data-act="source" data-i="${i}" title="Otwórz w ${sourceLabel(t)}">${icon('open')}</button>
+              ${p ? `<button data-act="move" data-i="${i}" title="Przenieś do innej playlisty">${icon('move')}</button>` : ''}
               ${p ? `<button data-act="up" data-i="${i}" title="W górę" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
               <button data-act="down" data-i="${i}" title="W dół" ${i === state.items.length - 1 ? 'disabled' : ''}>${icon('down')}</button>` : ''}
               <button data-act="remove" data-i="${i}" title="${p ? 'Usuń z playlisty' : 'Usuń z biblioteki'}">${icon('trash')}</button>
@@ -508,6 +511,8 @@ async function onListClick(e) {
     const t = state.items[Number(act.dataset.i)];
     const p = currentPlaylist();
     if (act.dataset.act === 'loop') openLoopEditor(t);
+    else if (act.dataset.act === 'source') api.openExternal(t.url);
+    else if (act.dataset.act === 'move') openMoveDialog(t);
     else if (act.dataset.act === 'remove') removeTrack(t);
     else if (p) await api.movePlaylistItem(p.id, t.id, act.dataset.act === 'up' ? -1 : 1);
     return;
@@ -708,6 +713,44 @@ function openPlaylistPicker() {
   );
 }
 
+/** Przeniesienie filmu z tej playlisty do innej - z jego petla z tej playlisty. */
+function openMoveDialog(t) {
+  const from = currentPlaylist();
+  if (!t || !from) return;
+  const targets = state.lib.playlists.filter((p) => p.id !== from.id);
+  openModal(
+    `<h3>Przenieś do playlisty</h3><div class="sub">${esc(t.title)}</div>
+     <div class="move-list">${
+       targets.length
+         ? targets
+             .map((p) => `<button class="move-target" data-id="${p.id}"><span class="grow">${esc(p.name)}</span><small>${p.trackIds.includes(t.id) ? 'już tam jest' : `${p.trackIds.length} filmów`}</small></button>`)
+             .join('')
+         : '<div class="sub">Nie masz innych playlist.</div>'
+     }</div>
+     <div class="field-row"><input class="text-input" id="new-name" placeholder="Nowa playlista…"><button class="btn" id="create">Utwórz i przenieś</button></div>
+     <div class="foot"><button class="btn" data-close>Anuluj</button></div>`,
+    (m, close) => {
+      const move = async (toId, name) => {
+        const r = await api.moveToPlaylist(from.id, toId, t.id);
+        close();
+        if (r?.moved) toast(r.already ? `Był już w „${name}” — usunięto go stąd` : `Przeniesiono do „${name}”`);
+      };
+      m.addEventListener('click', (e) => {
+        const b = e.target.closest('.move-target');
+        if (b) move(b.dataset.id, targets.find((p) => p.id === b.dataset.id)?.name ?? '');
+      });
+      const create = async () => {
+        const name = $('#new-name', m).value.trim();
+        if (!name) return;
+        const p = await api.createPlaylist(name);
+        await move(p.id, p.name);
+      };
+      $('#create', m).addEventListener('click', create);
+      $('#new-name', m).addEventListener('keydown', (e) => e.key === 'Enter' && create());
+    },
+  );
+}
+
 function removeCurrent() {
   removeTrack(currentTrack());
 }
@@ -893,6 +936,7 @@ function wireUi() {
   $('#act-speed').addEventListener('click', openSpeed);
   $('#act-playlist').addEventListener('click', openPlaylistPicker);
   $('#act-source').addEventListener('click', () => currentTrack() && api.openExternal(currentTrack().url));
+  $('#act-move').addEventListener('click', () => openMoveDialog(currentTrack()));
   $('#act-remove').addEventListener('click', removeCurrent);
 
   // Kolko: jeden ruch = jeden film, jak w TikToku w przegladarce.

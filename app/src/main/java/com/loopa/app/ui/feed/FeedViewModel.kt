@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -128,6 +129,20 @@ class FeedViewModel(private val app: LoopaApp, private val playlistId: Long) : V
             PlayableItem(fresh.track, effectiveLoop(state.value.playlist, fresh), fresh.item.id)
         )
     }
+
+    /** Playlisty, do ktorych mozna przeniesc film - bez tej. */
+    val otherPlaylists: StateFlow<List<Playlist>> = repo.observePlaylistsRaw()
+        .map { list -> list.filter { it.id != playlistId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Film znika z tej playlisty (przeniesiony albo usuniety) - kolejka laduje
+     * sie od nowa sama, gdy zmieni sie lista wpisow, i gra nastepny film.
+     */
+    suspend fun moveTo(entry: PlaylistEntry, targetPlaylistId: Long): Boolean =
+        repo.moveItemToPlaylist(entry.item.id, targetPlaylistId)
+
+    fun remove(entry: PlaylistEntry) = viewModelScope.launch { repo.removeItem(entry.item.id) }
 
     fun clearLoopOverride(itemId: Long, currentIndex: Int) = viewModelScope.launch {
         repo.clearItemLoop(itemId)

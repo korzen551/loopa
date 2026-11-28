@@ -21,7 +21,17 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import com.loopa.app.media.label
+import com.loopa.app.ui.common.MoveToPlaylistDialog
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Speed
@@ -95,6 +105,11 @@ fun FeedScreen(
     var showAutoAdvance by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
     var showDownload by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showMove by remember { mutableStateOf(false) }
+    val otherPlaylists by vm.otherPlaylists.collectAsStateWithLifecycle()
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
 
     val pagerState = rememberPagerState(
         initialPage = startIndex,
@@ -242,6 +257,38 @@ fun FeedScreen(
             IconButton(onClick = { showAutoAdvance = true }) {
                 Icon(Icons.Filled.Tune, contentDescription = "Przewijanie", tint = Color.White)
             }
+            Box {
+                IconButton(onClick = { showMenu = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "Więcej", tint = Color.White)
+                }
+                val entry = state.entries.getOrNull(pagerState.settledPage)
+                DropdownMenu(expanded = showMenu && entry != null, onDismissRequest = { showMenu = false }) {
+                    if (entry != null) {
+                        DropdownMenuItem(
+                            text = { Text("Otwórz w ${entry.track.source.label}") },
+                            leadingIcon = { Icon(Icons.Filled.OpenInNew, null) },
+                            onClick = {
+                                showMenu = false
+                                runCatching { uriHandler.openUri(entry.track.url) }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Przenieś do playlisty…") },
+                            leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) },
+                            onClick = { showMenu = false; showMove = true },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Usuń z playlisty") },
+                            leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                            onClick = {
+                                showMenu = false
+                                vm.remove(entry)
+                                android.widget.Toast.makeText(context, "Usunięto z playlisty", android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -252,6 +299,22 @@ fun FeedScreen(
         // Odtwarzacz zna tylko dlugosc do konca segmentu; baza dostaje prawdziwa
         // dlugosc od serwisu, gdy tylko zrodlo ja pozna.
         else -> maxOf(player.durationMs, currentEntry.track.durationMs)
+    }
+
+    if (showMove && currentEntry != null) {
+        MoveToPlaylistDialog(
+            title = currentEntry.track.title,
+            playlists = otherPlaylists,
+            onPick = { target ->
+                showMove = false
+                scope.launch {
+                    val moved = vm.moveTo(currentEntry, target.id)
+                    val text = if (moved) "Przeniesiono do „${target.name}”" else "Był już w „${target.name}” — usunięto go stąd"
+                    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showMove = false },
+        )
     }
 
     if (showLoopEditor && currentEntry != null) {

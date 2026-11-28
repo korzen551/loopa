@@ -12,6 +12,7 @@ import com.loopa.app.media.PlayableItem
 import com.loopa.app.media.PlayerConnection
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -41,6 +42,14 @@ class PlaylistViewModel(app: LoopaApp, private val playlistId: Long) : ViewModel
     fun rename(name: String) = viewModelScope.launch { repo.renamePlaylist(playlistId, name) }
 
     fun remove(itemId: Long) = viewModelScope.launch { repo.removeItem(itemId) }
+
+    /** Playlisty, do ktorych mozna przeniesc film - bez tej. */
+    val otherPlaylists: StateFlow<List<Playlist>> = repo.observePlaylistsRaw()
+        .map { list -> list.filter { it.id != playlistId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    suspend fun moveTo(itemId: Long, targetPlaylistId: Long): Boolean =
+        repo.moveItemToPlaylist(itemId, targetPlaylistId)
 
     fun move(from: Int, to: Int) = viewModelScope.launch { repo.move(playlistId, from, to) }
 

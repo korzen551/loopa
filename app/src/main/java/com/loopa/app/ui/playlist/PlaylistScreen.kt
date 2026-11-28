@@ -16,7 +16,10 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material3.DropdownMenu
@@ -32,6 +35,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -41,6 +47,7 @@ import com.loopa.app.data.PlaylistEntry
 import com.loopa.app.ui.appViewModel
 import com.loopa.app.ui.common.EmptyState
 import com.loopa.app.ui.common.ListRow
+import com.loopa.app.ui.common.MoveToPlaylistDialog
 import com.loopa.app.ui.common.describe
 import com.loopa.app.ui.common.formatTime
 import com.loopa.app.ui.common.shortLabel
@@ -49,6 +56,8 @@ import com.loopa.app.ui.player.LoopEditorSheet
 import com.loopa.app.ui.player.LoopScope
 import com.loopa.app.ui.player.MiniPlayer
 import com.loopa.app.ui.player.rememberPlayerState
+import com.loopa.app.media.label
+import kotlinx.coroutines.launch
 
 @UnstableApi
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,6 +78,11 @@ fun PlaylistScreen(
 
     var renaming by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<PlaylistEntry?>(null) }
+    var moving by remember { mutableStateOf<PlaylistEntry?>(null) }
+    val otherPlaylists by vm.otherPlaylists.collectAsStateWithLifecycle()
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     Scaffold(
         topBar = {
@@ -114,6 +128,8 @@ fun PlaylistScreen(
                             onPlay = { onOpenFeed(index) },
                             onEditLoop = { editing = entry },
                             onRemove = { vm.remove(entry.item.id) },
+                            onMove = { moving = entry },
+                            onOpenSource = { runCatching { uriHandler.openUri(entry.track.url) } },
                             onUp = { vm.move(index, index - 1) },
                             onDown = { vm.move(index, index + 1) },
                         )
@@ -131,6 +147,22 @@ fun PlaylistScreen(
             initial = playlist?.name.orEmpty(),
             onDismiss = { renaming = false },
             onConfirm = { vm.rename(it); renaming = false },
+        )
+    }
+
+    moving?.let { entry ->
+        MoveToPlaylistDialog(
+            title = entry.track.title,
+            playlists = otherPlaylists,
+            onPick = { target ->
+                moving = null
+                scope.launch {
+                    val moved = vm.moveTo(entry.item.id, target.id)
+                    val text = if (moved) "Przeniesiono do „${target.name}”" else "Był już w „${target.name}” — usunięto go stąd"
+                    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { moving = null },
         )
     }
 
@@ -163,6 +195,8 @@ private fun EntryRow(
     onPlay: () -> Unit,
     onEditLoop: () -> Unit,
     onRemove: () -> Unit,
+    onMove: () -> Unit,
+    onOpenSource: () -> Unit,
     onUp: () -> Unit,
     onDown: () -> Unit,
 ) {
@@ -204,7 +238,18 @@ private fun EntryRow(
                             )
                         }
                         DropdownMenuItem(
+                            text = { Text("Otwórz w ${entry.track.source.label}") },
+                            leadingIcon = { Icon(Icons.Filled.OpenInNew, null) },
+                            onClick = { menu = false; onOpenSource() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Przenieś do playlisty…") },
+                            leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) },
+                            onClick = { menu = false; onMove() },
+                        )
+                        DropdownMenuItem(
                             text = { Text("Usuń z playlisty") },
+                            leadingIcon = { Icon(Icons.Filled.Delete, null) },
                             onClick = { menu = false; onRemove() },
                         )
                     }

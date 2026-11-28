@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('loopa', {
   deletePlaylist: invoke('playlist:delete'),
   addToPlaylist: invoke('playlist:add'),
   removeFromPlaylist: invoke('playlist:remove'),
+  moveToPlaylist: invoke('playlist:moveTo'),
   movePlaylistItem: invoke('playlist:move'),
   openExternal: invoke('open:external'),
   syncStatus: invoke('sync:status'),

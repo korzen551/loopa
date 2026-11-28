@@ -240,6 +240,24 @@ export class Library {
     this.save();
   }
 
+  /**
+   * Przenosi film do innej playlisty razem z jego ustawieniami z tej playlisty
+   * (petla, liczba powtorzen) - laduje na koncu. Gdy tam juz jest, zostaje
+   * tamten wpis, a stad film tylko znika.
+   */
+  moveToPlaylist(fromId, toId, trackId) {
+    const item = this.doc.items[itemKey(fromId, trackId)];
+    if (!item || !this.doc.playlists[toId] || fromId === toId) return { moved: false };
+    const already = !!this.doc.items[itemKey(toId, trackId)];
+    if (!already) {
+      const position = Math.max(-1, ...this.playlistItems(toId).map((i) => i.position)) + 1;
+      this.doc.items[itemKey(toId, trackId)] = { ...structuredClone(item), playlist: toId, position };
+    }
+    delete this.doc.items[itemKey(fromId, trackId)];
+    this.save();
+    return { moved: true, already };
+  }
+
   removeFromPlaylist(playlistId, trackId) {
     delete this.doc.items[itemKey(playlistId, trackId)];
     this.save();
