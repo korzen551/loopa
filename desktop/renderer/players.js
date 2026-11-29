@@ -25,6 +25,19 @@ export function segment(loop, durationSec) {
  * kolejne powtorzenie. Przewiniecie (zmiana currentTime) zawsze dawalo dziure.
  */
 const dbg = (line) => window.loopa?.debug?.(line);
+
+/**
+ * Dzwiek przez Web Audio. Odtwarzacz <video> w Chromium psuje dzwiek, gdy okno
+ * jest zminimalizowane albo zasloniete: zamiast filmu leci w kolko ulamek
+ * sekundy (zmierzone - zwykly ton z Web Audio gra wtedy rowno, a <video> i
+ * <audio> z tym samym plikiem juz nie). Dlatego dzwiek klipu jest raz dekodowany
+ * do pamieci i grany stad, z petla co do probki; <video> pokazuje tylko obraz
+ * i idzie za dzwiekiem. Przy predkosci innej niz 1x zostaje dzwiek z <video>
+ * (Web Audio zmienialby wysokosc glosu), a dlugie pliki tez (pamiec).
+ */
+let audioCtx = null;
+const audioContext = () => (audioCtx ??= new AudioContext());
+const WEB_AUDIO_MAX_SEC = 300;
 const vstate = (v, i) => `${i}:${v.currentTime.toFixed(2)}${v.paused ? 'p' : ''}${v.ended ? 'E' : ''}${v.seeking ? 'S' : ''}r${v.readyState}`;
 
 export class NativePlayer {
@@ -50,6 +63,14 @@ export class NativePlayer {
     this.stillSince = 0;
     this.lastCycleAt = 0;
     this.shortCycles = 0;
+    // Dzwiek przez Web Audio (patrz wyzej).
+    this.rate = 1;
+    this.vol = 1;
+    this.muted = false;
+    this.buffer = null;
+    this.gain = null;
+    this.src = null;
+    this.lastSync = 0;
   }
 
   load(url, loop, autoplay) {
@@ -88,6 +109,109 @@ export class NativePlayer {
     };
     this.raf = requestAnimationFrame(tick);
     this.timer = setInterval(() => this.check(), 20);
+    this.prepareAudio(url);
+  }
+
+  // ---------- dzwiek przez Web Audio ----------
+
+  async prepareAudio(url) {
+    try {
+      const data = await (await fetch(url)).arrayBuffer();
+      if (this.destroyed) return;
+      const buffer = await audioContext().decodeAudioData(data);
+      if (this.destroyed) return;
+      if (buffer.duration > WEB_AUDIO_MAX_SEC) return dbg(`dzwiek z <video> (plik ${buffer.duration.toFixed(0)} s)`);
+      this.buffer = buffer;
+      this.gain = audioContext().createGain();
+      this.gain.connect(audioContext().destination);
+      dbg(`dzwiek przez Web Audio (${buffer.duration.toFixed(2)} s)`);
+      this.applyVolume();
+      if (!this.active.paused && !this.stopped) this.startAudio(this.active.currentTime);
+    } catch (e) {
+      dbg(`dzwiek z <video> (Web Audio: ${e?.message ?? e})`);
+    }
+  }
+
+  webAudio() {
+    return !!this.buffer && this.rate === 1;
+  }
+
+  applyVolume() {
+    if (this.gain) this.gain.gain.value = this.muted ? 0 : this.vol;
+    for (const v of this.els) {
+      v.volume = this.vol;
+      v.muted = this.muted || this.webAudio();
+    }
+  }
+
+  /** Dzwiek od pozycji [pos] (s): do konca odcinka, potem w kolko od punktu powrotu. */
+  startAudio(pos) {
+    this.stopAudio();
+    if (!this.webAudio()) return;
+    const ctx = audioContext();
+    const seg = this.seg();
+    const end = Math.min(seg.end || this.buffer.duration, this.buffer.duration);
+    const loopStart = Math.min(seg.loopStart, Math.max(0, end - 0.1));
+    const offset = Math.min(Math.max(0, pos || 0), Math.max(0, end - 0.01));
+    const src = ctx.createBufferSource();
+    src.buffer = this.buffer;
+    src.loop = true;
+    src.loopStart = loopStart;
+    src.loopEnd = end;
+    src.connect(this.gain);
+    if (ctx.state === 'suspended') ctx.resume();
+    src.start(0, offset);
+    Object.assign(this, { src, aStart: ctx.currentTime, aOffset: offset, aEnd: end, aLoopStart: loopStart, aWraps: 0 });
+  }
+
+  stopAudio() {
+    if (!this.src) return;
+    try {
+      this.src.stop();
+    } catch {}
+    this.src.disconnect();
+    this.src = null;
+  }
+
+  /** Ile razy dzwiek wrocil juz na punkt powrotu i gdzie teraz jest (s). */
+  audioWraps() {
+    const p = this.aOffset + (audioContext().currentTime - this.aStart);
+    return p < this.aEnd ? 0 : 1 + Math.floor((p - this.aEnd) / (this.aEnd - this.aLoopStart));
+  }
+
+  audioPos() {
+    const p = this.aOffset + (audioContext().currentTime - this.aStart);
+    return p < this.aEnd ? p : this.aLoopStart + ((p - this.aEnd) % (this.aEnd - this.aLoopStart));
+  }
+
+  /**
+   * Petla prowadzona przez dzwiek: gdy on wraca na punkt powrotu, obraz robi to
+   * samo. Obraz, ktory sie rozjechal (np. Chromium wstrzymal go w tle), dogania.
+   */
+  checkWebAudio(a, seg) {
+    const wraps = this.audioWraps();
+    if (wraps > this.aWraps) {
+      this.aWraps = wraps;
+      this.cycles += 1;
+      this.countCycle(seg);
+      if (this.events.onCycle?.(this.cycles) === 'stop') {
+        this.stopped = true;
+        a.pause();
+        this.stopAudio();
+        this.events.onEnded?.();
+        return;
+      }
+      this.swap(seg);
+      return;
+    }
+    const now = performance.now();
+    if (now - this.lastSync < 1000 || document.hidden) return;
+    this.lastSync = now;
+    if (a.paused && !a.ended) {
+      a.play().catch(() => {});
+    } else if (!a.seeking && !a.ended && Math.abs(a.currentTime - this.audioPos()) > 0.3) {
+      a.currentTime = this.audioPos();
+    }
   }
 
   seg() {
@@ -102,6 +226,8 @@ export class NativePlayer {
       this.active.currentTime = seg.start;
       this.cycles = 0;
       this.play();
+    } else if (this.src) {
+      this.startAudio(this.active.currentTime);
     }
   }
 
@@ -146,9 +272,10 @@ export class NativePlayer {
 
   check() {
     const a = this.active;
-    if (this.stopped) return;
+    if (this.stopped || !a.duration) return;
+    if (this.src) return this.checkWebAudio(a, this.seg());
     // Po naturalnym koncu element jest "wstrzymany" - to wlasnie moment na petle.
-    if ((a.paused && !a.ended) || !a.duration) return;
+    if (a.paused && !a.ended) return;
     const seg = this.seg();
     if (!a.ended) this.watch(a, seg);
     // Rezerwa ~2 klatek: rAF przychodzi co ~16 ms, a koniec ma byc koncem.
@@ -189,30 +316,37 @@ export class NativePlayer {
   play() {
     this.stopped = false;
     this.active.play().catch(() => {});
+    if (this.webAudio()) this.startAudio(this.active.currentTime);
   }
   pause() {
     this.active.pause();
+    this.stopAudio();
   }
   toggle() {
     this.playing() ? this.pause() : this.play();
   }
   playing() {
-    return !this.active.paused;
+    return this.src ? true : !this.active.paused;
   }
   seek(ms) {
     this.active.currentTime = ms / 1000;
+    if (this.src) this.startAudio(ms / 1000);
   }
   setRate(x) {
+    this.rate = x;
     for (const v of this.els) v.playbackRate = x;
+    const wasPlaying = this.playing();
+    this.stopAudio();
+    this.applyVolume();
+    if (wasPlaying && this.webAudio()) this.startAudio(this.active.currentTime);
   }
   setVolume(volume, muted) {
-    for (const v of this.els) {
-      v.volume = volume;
-      v.muted = muted;
-    }
+    this.vol = volume;
+    this.muted = muted;
+    this.applyVolume();
   }
   position() {
-    return (this.active.currentTime || 0) * 1000;
+    return (this.src ? this.audioPos() : this.active.currentTime || 0) * 1000;
   }
   duration() {
     return (this.active.duration || 0) * 1000;
@@ -221,6 +355,8 @@ export class NativePlayer {
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
     clearInterval(this.timer);
+    this.stopAudio();
+    this.gain?.disconnect();
     for (const v of this.els) {
       v.pause();
       v.removeAttribute('src');
