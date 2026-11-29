@@ -24,6 +24,9 @@ export function segment(loop, durationSec) {
  * Tuz przed koncem segmentu drugi rusza, pierwszy znika i sam ustawia sie na
  * kolejne powtorzenie. Przewiniecie (zmiana currentTime) zawsze dawalo dziure.
  */
+const dbg = (line) => window.loopa?.debug?.(line);
+const vstate = (v, i) => `${i}:${v.currentTime.toFixed(2)}${v.paused ? 'p' : ''}${v.ended ? 'E' : ''}${v.seeking ? 'S' : ''}r${v.readyState}`;
+
 export class NativePlayer {
   constructor(host, events) {
     this.events = events;
@@ -64,6 +67,12 @@ export class NativePlayer {
       }, { once: true });
       v.addEventListener('error', () => this.events.onError?.('Nie udało się odtworzyć tego pliku.'), { once: true });
     }
+    this.els.forEach((v, i) => {
+      for (const ev of ['play', 'pause', 'ended', 'waiting', 'stalled', 'seeked', 'emptied', 'error']) {
+        v.addEventListener(ev, () => dbg(`wideo ${i} ${ev} ${vstate(v, i)} ${v === this.active ? 'AKTYWNE' : 'zapas'} ukryte=${document.hidden}`));
+      }
+    });
+    dbg(`load petla start=${loop.startMs} od=${loop.loopStartMs} koniec=${loop.endMs}`);
     for (const v of this.els) {
       v.addEventListener('play', () => this.events.onState?.());
       v.addEventListener('pause', () => this.events.onState?.());
@@ -113,6 +122,7 @@ export class NativePlayer {
       this.stillSince = now;
     } else if (now - this.stillSince > 2500) {
       this.stillSince = now;
+      dbg(`STRAZNIK: obraz stoi ${vstate(a, this.els.indexOf(a))}`);
       this.events.onStuck?.('stoi');
     }
   }
@@ -129,6 +139,7 @@ export class NativePlayer {
     this.lastCycleAt = now;
     if (this.shortCycles >= 3) {
       this.shortCycles = 0;
+      dbg('STRAZNIK: petla co ulamek sekundy');
       this.events.onStuck?.('petla');
     }
   }
@@ -155,7 +166,9 @@ export class NativePlayer {
 
   swap(seg) {
     const next = this.standby;
+    dbg(`przejscie petli: aktywne ${vstate(this.active, this.els.indexOf(this.active))} zapas ${vstate(next, this.els.indexOf(next))} odcinek ${seg.loopStart.toFixed(2)}-${seg.end.toFixed(2)}`);
     if (next.readyState < 3) {
+      dbg('  zapas niegotowy - przewijam aktywne');
       // Zapas jeszcze niegotowy (np. dopiero co przewinieto) - zwykle przewiniecie.
       this.active.currentTime = seg.loopStart;
       this.active.play().catch(() => {});

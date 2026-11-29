@@ -244,6 +244,7 @@ function showTrack(direction) {
   $('#empty').hidden = true;
   $('#feed').style.visibility = '';
   const token = ++loadToken;
+  window.loopa.debug?.(`pokaz film ${t.id} (${direction})`);
   cardTrackId = t.id;
   rememberPlace();
   showRate(t.loop.speed || 1);

@@ -1,6 +1,7 @@
 // Loopa na Windows - proces glowny: okno, biblioteka, TikTok/YouTube/Spotify.
 
 import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, safeStorage, screen, session, shell, Tray } from 'electron';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +45,17 @@ function streamFor(trackId) {
 }
 
 const send = (channel, payload) => win?.webContents.send(channel, payload);
+
+function debugLog(line) {
+  try {
+    const file = path.join(app.getPath('userData'), 'loopa-debug.log');
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (stat && stat.size > 1024 * 1024) fs.renameSync(file, `${file}.old`);
+    const t = new Date();
+    const stamp = `${t.toLocaleTimeString('pl-PL')}.${String(t.getMilliseconds()).padStart(3, '0')}`;
+    fs.appendFileSync(file, `${stamp} ${String(line).slice(0, 500)}\n`);
+  } catch {}
+}
 
 function trackFromMeta(link, meta, extra = {}) {
   const resolved = { ...link, sourceId: meta.sourceId ?? link.sourceId };
@@ -202,6 +214,9 @@ function registerIpc() {
   ipcMain.handle('playlist:remove', (_e, id, trackId) => library.removeFromPlaylist(id, trackId));
   ipcMain.handle('playlist:moveTo', (_e, fromId, toId, trackId) => library.moveToPlaylist(fromId, toId, trackId));
   ipcMain.handle('playlist:move', (_e, id, trackId, delta) => library.move(id, trackId, delta));
+  // Dziennik odtwarzacza (loopa-debug.log) - do szukania bledow, ktorych nie
+  // da sie odtworzyc u mnie. Kilka linijek na przejscie petli, plik max ~1 MB.
+  ipcMain.on('debug:log', (_e, line) => debugLog(line));
   ipcMain.handle('open:external', (_e, url) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url);
   });
@@ -262,6 +277,7 @@ async function createWindow() {
   });
   // Zamkniecie okna chowa Loopa do zasobnika: dalej dziala zapisywanie
   // skopiowanych linkow. Calkiem wylacza "Zakoncz" w menu ikony.
+  for (const ev of ['minimize', 'restore', 'hide', 'show', 'blur', 'focus']) win.on(ev, () => debugLog(`okno: ${ev}`));
   win.on('close', (e) => {
     if (quitting || HIDDEN) return;
     e.preventDefault();

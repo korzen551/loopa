@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('loopa', {
   moveToPlaylist: invoke('playlist:moveTo'),
   movePlaylistItem: invoke('playlist:move'),
   openExternal: invoke('open:external'),
+  debug: (line) => ipcRenderer.send('debug:log', line),
   syncStatus: invoke('sync:status'),
   syncConnect: invoke('sync:connect'),
   syncDisconnect: invoke('sync:disconnect'),
