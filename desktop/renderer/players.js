@@ -103,6 +103,11 @@ export class NativePlayer {
    */
   watch(a, seg) {
     const now = performance.now();
+    // Zminimalizowane okno: Windows wstrzymuje obraz i czas filmu potrafi stac,
+    // choc dzwiek gra. Tego nie wolno brac za zaciecie (restartowalo film).
+    if (document.hidden || now - (this.lastWatchAt ?? 0) > 500) this.stillSince = now;
+    this.lastWatchAt = now;
+    if (document.hidden) return;
     if (a.currentTime !== this.lastTime || a.readyState < 3 || a.seeking) {
       this.lastTime = a.currentTime;
       this.stillSince = now;
@@ -114,6 +119,11 @@ export class NativePlayer {
 
   countCycle(seg) {
     const now = performance.now();
+    if (document.hidden) {
+      this.lastCycleAt = 0;
+      this.shortCycles = 0;
+      return;
+    }
     const expected = ((seg.end - seg.loopStart) * 1000) / (this.active.playbackRate || 1);
     this.shortCycles = this.lastCycleAt && now - this.lastCycleAt < expected * 0.5 ? this.shortCycles + 1 : 0;
     this.lastCycleAt = now;
