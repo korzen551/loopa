@@ -116,7 +116,13 @@ export class NativePlayer {
 
   async prepareAudio(url) {
     try {
-      const data = await (await fetch(url)).arrayBuffer();
+      // Osobny adres i bez pamieci podrecznej przegladarki - to zapytanie nie
+      // moze sie mieszac z tymi, ktore wysyla <video> (patrz serwer w media.mjs).
+      // Przewiniety film przerywa pobieranie (destroy).
+      this.audioAbort = new AbortController();
+      const r = await fetch(`${url}?audio`, { cache: 'no-store', signal: this.audioAbort.signal });
+      if (!r.ok) throw new Error(`serwer odpowiedzial ${r.status}`);
+      const data = await r.arrayBuffer();
       if (this.destroyed) return;
       const buffer = await audioContext().decodeAudioData(data);
       if (this.destroyed) return;
@@ -128,6 +134,7 @@ export class NativePlayer {
       this.applyVolume();
       if (!this.active.paused && !this.stopped) this.startAudio(this.active.currentTime);
     } catch (e) {
+      if (this.destroyed) return;
       dbg(`dzwiek z <video> (Web Audio: ${e?.message ?? e})`);
     }
   }
@@ -355,6 +362,7 @@ export class NativePlayer {
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
     clearInterval(this.timer);
+    this.audioAbort?.abort();
     this.stopAudio();
     this.gain?.disconnect();
     for (const v of this.els) {

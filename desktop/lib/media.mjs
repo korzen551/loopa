@@ -303,7 +303,15 @@ export class MediaServer {
     fs.createReadStream(file).pipe(res);
   }
 
-  /** Odpowiada od razu tym, co juz jest, i dosyla reszte, gdy przyjdzie. */
+  /**
+   * Odpowiada od razu tym, co juz jest, i dosyla reszte, gdy przyjdzie.
+   *
+   * Zawsze z 'no-store': bez tego Chromium wkladal odpowiedzi do swojej
+   * pamieci podrecznej, a dwa zapytania o ten sam plik naraz (obraz i dzwiek)
+   * psuly tam wpis - odtwarzacz dostawal z niego smieci ("FFmpegDemuxer: open
+   * context failed") i ten film nie dzialal juz do restartu. Plik i tak jest
+   * u nas w pamieci i na dysku, wiec Chromium nie ma czego przechowywac.
+   */
   async serveMedia(trackId, req, res) {
     const clip = this.load(trackId);
     await clip.until(1);
@@ -316,15 +324,16 @@ export class MediaServer {
     if (range) {
       start = range[1] ? Number(range[1]) : Math.max(0, total - Number(range[2]));
       end = range[1] && range[2] ? Math.min(Number(range[2]), total - 1) : total - 1;
-      if (start >= total) return res.writeHead(416, { 'Content-Range': `bytes */${total}` }).end();
+      if (start >= total) return res.writeHead(416, { 'Content-Range': `bytes */${total}`, 'Cache-Control': 'no-store' }).end();
       res.writeHead(206, {
         'Content-Type': clip.type,
         'Content-Length': end - start + 1,
         'Content-Range': `bytes ${start}-${end}/${total}`,
         'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-store',
       });
     } else {
-      res.writeHead(200, { 'Content-Type': clip.type, 'Content-Length': total, 'Accept-Ranges': 'bytes' });
+      res.writeHead(200, { 'Content-Type': clip.type, 'Content-Length': total, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' });
     }
 
     let closed = false;

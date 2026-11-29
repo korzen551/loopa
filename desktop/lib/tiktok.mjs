@@ -87,7 +87,13 @@ async function itemStruct(pageUrl) {
     const settleFailure = () => {
       if (finished) return;
       failed += 1;
-      if (started < tries) return launch();
+      // Strona bez danych przychodzi zwykle seriami, gdy pytamy o kilka filmow
+      // naraz (szybkie przewijanie) - kolejna proba chwile pozniej, nie od razu.
+      if (started < tries) {
+        clearTimeout(timer);
+        timer = setTimeout(launch, 700 * failed);
+        return;
+      }
       if (failed >= started) {
         finished = true;
         clearTimeout(timer);
