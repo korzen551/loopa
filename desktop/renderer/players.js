@@ -324,10 +324,14 @@ export class NativePlayer {
     this.stopped = false;
     this.active.play().catch(() => {});
     if (this.webAudio()) this.startAudio(this.active.currentTime);
+    this.events.onState?.();
   }
   pause() {
     this.active.pause();
     this.stopAudio();
+    // Obraz mogl juz stac (Chromium wstrzymuje go w tle), a wtedy <video> nie
+    // wysle zdarzenia "pause", choc wlasnie ucichl dzwiek.
+    this.events.onState?.();
   }
   toggle() {
     this.playing() ? this.pause() : this.play();
@@ -493,6 +497,10 @@ export class YouTubePlayer {
   }
   playing() {
     return this.ready && this.player.getPlayerState() === 1;
+  }
+  /** Doczytuje (np. po przewinieciu na poczatek petli) - zaraz gra dalej. */
+  buffering() {
+    return this.ready && this.player.getPlayerState() === 3;
   }
   seek(ms) {
     this.ready && this.player.seekTo(ms / 1000, true);

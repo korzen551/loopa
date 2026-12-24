@@ -1,4 +1,5 @@
 import { hydrateIcons, icon } from './icons.js';
+import { initMediaKeys, mediaInfo, mediaNav, mediaState } from './media-keys.js';
 import { NativePlayer, PhotoCarousel, YouTubePlayer, segment } from './players.js';
 
 const api = window.loopa;
@@ -21,6 +22,7 @@ let carousel = null;
 let card = null;
 let cardTrackId = null;
 let loadToken = 0;
+let pausedToken = 0; // pauza kliknieta, zanim film sie zaladowal
 
 // ---------- pomocnicze ----------
 
@@ -194,6 +196,7 @@ function showEmpty() {
   $('#card-wrap').innerHTML = '';
   $('#empty').hidden = false;
   $('#feed').style.visibility = 'hidden';
+  mediaState(false);
 }
 
 // ---------- karta z filmem ----------
@@ -271,6 +274,13 @@ function showTrack(direction) {
   setupProgress();
   $('.hit', card).addEventListener('click', () => player?.toggle());
   updateNav();
+  mediaInfo({
+    title: t.title || sourceLabel(t),
+    artist: t.author ? `@${t.author.replace(/^@/, '')}` : sourceLabel(t),
+    album: currentPlaylist()?.name ?? 'Loopa',
+    artwork: t.thumbnailUrl,
+  });
+  mediaState(true, { duration: t.durationMs });
 
   const events = {
     onReady: (durationMs) => {
@@ -281,9 +291,11 @@ function showTrack(direction) {
       if (!t.durationMs && durationMs > 0) api.updateTrack(t.id, { durationMs: Math.round(durationMs) });
       renderMarks(t);
       preloadNeighbours();
+      if (pausedToken === token) setTimeout(() => token === loadToken && pausePlayback(), 0);
     },
     onState: () => token === loadToken && updatePaused(),
     onCycle: (n) => {
+      setTimeout(() => token === loadToken && syncMediaState(), 0);
       const s = feedSettings();
       if (s.autoAdvance && n >= s.playsPerItem && state.index < state.items.length - 1) {
         setTimeout(() => go(1), 0);
@@ -330,6 +342,7 @@ const cleanError = (e) => String(e?.message ?? e).replace(/^Error invoking remot
 
 function showError(message) {
   if (!card) return;
+  mediaState(false);
   $('.spinner', card)?.remove();
   $('.error', card)?.remove();
   const t = currentTrack();
@@ -357,6 +370,29 @@ function showError(message) {
 function updatePaused() {
   if (!card) return;
   $('.paused-icon', card).hidden = !player || player.playing();
+  syncMediaState();
+}
+
+// ---------- sluchawki, klawisze multimedialne i okienko Windows ----------
+
+function syncMediaState() {
+  if (!player) return;
+  const playing = player.playing() || !!player.buffering?.();
+  mediaState(playing, { position: player.position(), duration: player.duration(), rate: state.rate });
+}
+
+function resumePlayback() {
+  pausedToken = 0;
+  if (player) {
+    if (!player.playing()) player.play();
+  } else if (state.view === 'list' && state.items.length) {
+    playFrom(state.index); // z listy nic nie gra - wraca film, ktory lecial ostatnio
+  }
+}
+
+function pausePlayback() {
+  pausedToken = loadToken;
+  player?.pause();
 }
 
 function setupVolume() {
@@ -427,6 +463,7 @@ function preloadNeighbours() {
 function updateNav() {
   $('#prev').disabled = state.index <= 0;
   $('#next').disabled = state.index >= state.items.length - 1;
+  mediaNav($('#prev').disabled ? null : () => go(-1), $('#next').disabled ? null : () => go(1));
 }
 
 function go(delta) {
@@ -448,6 +485,7 @@ function setView(view) {
   if (view === 'list') {
     // Lista to jak ekran playlisty na telefonie - nic w tle nie gra.
     destroyPlayer();
+    mediaState(false);
     cardTrackId = null;
     $('#card-wrap').innerHTML = '';
     $('#empty').hidden = true;
@@ -981,7 +1019,8 @@ function wireUi() {
   api.onLibraryChanged(() => refresh());
   // Link z okienka "Zapisz w Loopa" (Spotify albo "Otworz") - dalej jak wklejony.
   api.onLinkOpen((text) => addLink(text));
-  api.onPause(() => player?.pause());
+  api.onPause(pausePlayback);
+  initMediaKeys({ play: resumePlayback, pause: pausePlayback, seek: (ms) => player?.seek(ms) });
 
   $('#sync-button').addEventListener('click', openSync);
   $('#browser-button').addEventListener('click', openBrowserHelp);
