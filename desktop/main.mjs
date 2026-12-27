@@ -1,6 +1,6 @@
 // Loopa na Windows - proces glowny: okno, biblioteka, TikTok/YouTube/Spotify.
 
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, safeStorage, screen, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, screen, session, shell, Tray } from 'electron';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -14,6 +14,8 @@ import { youtubeMetadata } from './lib/youtube.mjs';
 import { PREVIEW_LIMIT, resolveSpotify, spotifyCollection, spotifySong } from './lib/spotify.mjs';
 import { findAll, findOnYouTube } from './lib/matcher.mjs';
 import { NEW_TOKEN_URL, SyncEngine } from './lib/sync.mjs';
+import { Downloads } from './lib/downloads.mjs';
+import { grabYouTube } from './lib/youtube-grab.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -23,6 +25,7 @@ let win;
 let library;
 let media;
 let sync;
+let downloads;
 const streams = new Map(); // trackId -> rozwiazany adres TikToka (wygasa)
 
 const resolving = new Map(); // trackId -> trwajace pytanie TikToka
@@ -219,6 +222,32 @@ function registerIpc() {
   ipcMain.on('debug:log', (_e, line) => debugLog(line));
   ipcMain.handle('open:external', (_e, url) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url);
+  });
+
+  ipcMain.handle('downloads:get', () => downloads.snapshot());
+  ipcMain.handle('downloads:add', (_e, trackIds, options) => {
+    const tracks = trackIds.map((id) => library.track(id)).filter(Boolean);
+    const r = downloads.add(tracks, options);
+    // Jeden film, ktory juz jest pobrany - pokazujemy go, zamiast nic nie robic.
+    if (r.existing && tracks.length === 1) shell.showItemInFolder(r.existing);
+    return { added: r.added, skipped: r.skipped, existing: !!r.existing };
+  });
+  ipcMain.handle('downloads:cancel', (_e, id) => downloads.cancel(id));
+  ipcMain.handle('downloads:retry', (_e, id) => downloads.retry(id));
+  ipcMain.handle('downloads:clear', () => downloads.clearFinished());
+  ipcMain.handle('downloads:show', (_e, id) => {
+    const file = downloads.fileOf(id);
+    if (file) shell.showItemInFolder(file);
+    return !!file;
+  });
+  ipcMain.handle('downloads:openFolder', () => {
+    fs.mkdirSync(downloads.folder, { recursive: true });
+    return shell.openPath(downloads.folder);
+  });
+  ipcMain.handle('downloads:chooseFolder', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Gdzie zapisywać pobrane filmy?', defaultPath: downloads.folder, properties: ['openDirectory', 'createDirectory'] });
+    if (!r.canceled && r.filePaths[0]) downloads.setFolder(r.filePaths[0]);
+    return downloads.folder;
   });
 
   ipcMain.handle('sync:status', () => ({ ...sync.status, tokenUrl: NEW_TOKEN_URL }));
@@ -460,6 +489,14 @@ app.whenReady().then(async () => {
   media = new MediaServer(path.join(here, 'renderer'), streamFor, path.join(app.getPath('userData'), 'media-cache'));
   await media.start();
   sync = new SyncEngine(app.getPath('userData'), library, safeStorage, (status) => send('sync:status', status));
+  downloads = new Downloads({
+    settingsFile: path.join(app.getPath('userData'), 'downloads.json'),
+    defaultFolder: path.join(app.getPath('downloads'), 'Loopa'),
+    media,
+    grab: (options) => grabYouTube({ ...options, origin: media.origin }),
+    forgetStream: (trackId) => streams.delete(trackId),
+    onChange: (snapshot) => send('downloads:changed', snapshot),
+  });
   registerIpc();
   registerQuickIpc();
   useChromeUserAgent();

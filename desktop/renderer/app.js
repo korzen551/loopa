@@ -1,4 +1,5 @@
 import { hydrateIcons, icon } from './icons.js';
+import { initDownloads, downloadAll, downloadTrack } from './downloads.js';
 import { initMediaKeys, mediaInfo, mediaNav, mediaState } from './media-keys.js';
 import { NativePlayer, PhotoCarousel, YouTubePlayer, segment } from './players.js';
 
@@ -44,12 +45,19 @@ function parseTime(text) {
 }
 
 let toastTimer;
-function toast(text) {
+function toast(text, action = null) {
   const el = $('#toast');
-  el.textContent = text;
+  const button = $('.toast-action', el);
+  $('.toast-text', el).textContent = text;
+  button.hidden = !action;
+  button.textContent = action?.label ?? '';
+  button.onclick = () => {
+    el.classList.remove('show');
+    action?.run();
+  };
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+  toastTimer = setTimeout(() => el.classList.remove('show'), action ? 6000 : 2800);
 }
 
 const sourceLabel = (t) => (t.source === 'youtube' ? 'YouTube' : 'TikTok');
@@ -515,6 +523,7 @@ function renderList() {
     <div class="list-head">
       <button class="btn primary play-all" data-play="0">${icon('play')}<span>Odtwórz</span></button>
       <span class="list-meta">${state.items.length} ${state.items.length === 1 ? 'film' : 'filmów'}${total ? ` · ${formatTime(total)}` : ''}</span>
+      <button class="btn download-all" data-download-all>${icon('download')}<span>Pobierz wszystko</span></button>
     </div>
     <div class="rows">
       ${state.items
@@ -531,6 +540,7 @@ function renderList() {
             </span>
             <span class="row-tools">
               <button data-act="loop" data-i="${i}" title="Ustaw pętlę">${icon('repeat')}</button>
+              <button data-act="download" data-i="${i}" title="Pobierz na dysk">${icon('download')}</button>
               <button data-act="source" data-i="${i}" title="Otwórz w ${sourceLabel(t)}">${icon('open')}</button>
               ${p ? `<button data-act="move" data-i="${i}" title="Przenieś do innej playlisty">${icon('move')}</button>` : ''}
               ${p ? `<button data-act="up" data-i="${i}" title="W górę" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
@@ -544,12 +554,14 @@ function renderList() {
 }
 
 async function onListClick(e) {
+  if (e.target.closest('[data-download-all]')) return downloadAll(state.items, currentPlaylist()?.name ?? null);
   const act = e.target.closest('[data-act]');
   if (act) {
     e.stopPropagation();
     const t = state.items[Number(act.dataset.i)];
     const p = currentPlaylist();
     if (act.dataset.act === 'loop') openLoopEditor(t);
+    else if (act.dataset.act === 'download') downloadTrack(t);
     else if (act.dataset.act === 'source') api.openExternal(t.url);
     else if (act.dataset.act === 'move') openMoveDialog(t);
     else if (act.dataset.act === 'remove') removeTrack(t);
@@ -974,6 +986,7 @@ function wireUi() {
   $('#act-loop').addEventListener('click', () => openLoopEditor());
   $('#act-speed').addEventListener('click', openSpeed);
   $('#act-playlist').addEventListener('click', openPlaylistPicker);
+  $('#act-download').addEventListener('click', () => currentTrack() && downloadTrack(currentTrack()));
   $('#act-source').addEventListener('click', () => currentTrack() && api.openExternal(currentTrack().url));
   $('#act-move').addEventListener('click', () => openMoveDialog(currentTrack()));
   $('#act-remove').addEventListener('click', removeCurrent);
@@ -1022,6 +1035,7 @@ function wireUi() {
   api.onPause(pausePlayback);
   initMediaKeys({ play: resumePlayback, pause: pausePlayback, seek: (ms) => player?.seek(ms) });
 
+  initDownloads({ openModal, toast, esc });
   $('#sync-button').addEventListener('click', openSync);
   $('#browser-button').addEventListener('click', openBrowserHelp);
   api.onSyncStatus(renderSyncBadge);

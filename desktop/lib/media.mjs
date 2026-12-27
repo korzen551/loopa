@@ -266,6 +266,49 @@ export class MediaServer {
   }
 
   /**
+   * Caly plik klipu do zapisania na dysku przez uzytkownika. Obejrzany juz klip
+   * bierzemy z tego, co mamy (dziala wiec tez dla usunietych z TikToka); inaczej
+   * osobne pobieranie, ktorego nie przerywa przewijanie filmow.
+   */
+  async whole(trackId, { onProgress, signal, needImages = true }) {
+    const clip = this.clips.get(trackId);
+    const meta = this.cachedOnDisk(trackId);
+    const known = clip?.done && !clip.error ? clip : meta;
+    const freshImages = !known?.photo || !needImages || (meta?.imagesValidUntil ?? 0) > Date.now() + 60_000;
+    if (known && freshImages) {
+      const body = clip?.done && !clip.error ? clip.body : await fs.promises.readFile(`${this.diskName(trackId)}.bin`).catch(() => null);
+      if (body) return { body, type: known.type, images: known.photo ? (meta?.images ?? clip.images) : [] };
+    }
+
+    const stream = await this.resolveStream(trackId);
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    signal.addEventListener('abort', stop);
+    let stall = setTimeout(stop, STALL_MS);
+    try {
+      const r = await fetch(stream.url, { headers: stream.headers, signal: controller.signal });
+      if (!r.ok) throw new Error(`Źródło odpowiedziało ${r.status}`);
+      const total = Number(r.headers.get('content-length') || 0);
+      const parts = [];
+      let received = 0;
+      for await (const chunk of r.body) {
+        clearTimeout(stall);
+        stall = setTimeout(stop, STALL_MS);
+        parts.push(chunk);
+        received += chunk.length;
+        if (total) onProgress(Math.min(0.99, received / total));
+      }
+      if (total && received < total) throw new Error('Pobieranie z TikToka się urwało.');
+      return { body: Buffer.concat(parts), type: r.headers.get('content-type') || '', images: stream.images ?? [] };
+    } catch (e) {
+      throw e?.name === 'AbortError' ? new Error(signal.aborted ? 'Anulowano.' : 'Pobieranie z TikToka się zerwało.') : e;
+    } finally {
+      clearTimeout(stall);
+      signal.removeEventListener('abort', stop);
+    }
+  }
+
+  /**
    * Czeka tylko, az pobieranie ruszy (i nie skonczylo sie bledem) - dalej
    * odtwarzacz sam bierze dane w miare, jak przychodza.
    */

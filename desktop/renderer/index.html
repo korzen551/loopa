@@ -21,6 +21,10 @@
         <button class="nav-item" data-list="all"><span class="nav-icon" data-icon="home"></span><span class="nav-label">Wszystkie filmy</span><span class="nav-count" id="count-all"></span></button>
       </nav>
 
+      <button class="sync-button downloads-button" id="downloads-button" data-state="ok" hidden>
+        <span class="sync-dot"></span><span class="sync-text">Pobrane</span><span class="downloads-line"><i></i></span>
+      </button>
+
       <div class="section-head">
         <span>Playlisty</span>
         <button class="icon-btn small" id="new-playlist" title="Nowa playlista" data-icon="plus"></button>
@@ -66,6 +70,7 @@
           <button class="action" id="act-speed"><span class="bubble speed-label">1×</span><span>Szybkość</span></button>
           <button class="action" id="act-playlist"><span class="bubble" data-icon="playlistAdd"></span><span>Do playlisty</span></button>
           <button class="action" id="act-move" hidden><span class="bubble" data-icon="move"></span><span>Przenieś</span></button>
+          <button class="action" id="act-download"><span class="bubble" data-icon="download"></span><span>Pobierz</span></button>
           <button class="action" id="act-source"><span class="bubble" data-icon="open"></span><span>Źródło</span></button>
           <button class="action" id="act-remove"><span class="bubble" data-icon="trash"></span><span>Usuń</span></button>
         </div>
@@ -86,7 +91,7 @@
   </div>
 
   <div class="modal-root" id="modal-root"></div>
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast"><span class="toast-text"></span><button class="toast-action" hidden></button></div>
 
   <script type="module" src="app.js"></script>
 </body>
