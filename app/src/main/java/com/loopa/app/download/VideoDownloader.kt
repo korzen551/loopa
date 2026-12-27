@@ -7,7 +7,12 @@ import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.effect.Presentation
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
+import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultDecoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -18,6 +23,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.loopa.app.data.Track
+import com.loopa.app.media.ChunkedDataSource
 import com.loopa.app.resolve.LinkParser
 import com.loopa.app.resolve.Net
 import com.loopa.app.resolve.ResolverRegistry
@@ -66,9 +72,11 @@ class VideoDownloader(
         if (output.exists()) output.delete()
 
         // Zrodlo z naglowkami, ktore wymaga serwer (TikTok bez Referera odmawia).
-        val httpFactory = OkHttpDataSource.Factory(Net.client)
-            .setUserAgent(Net.DESKTOP_UA)
-            .setDefaultRequestProperties(stream.headers)
+        val httpFactory = ChunkedDataSource.Factory(
+            OkHttpDataSource.Factory(Net.client)
+                .setUserAgent(Net.DESKTOP_UA)
+                .setDefaultRequestProperties(stream.headers)
+        )
 
         val mediaItem = MediaItem.Builder()
             .setUri(stream.url)
@@ -100,13 +108,15 @@ class VideoDownloader(
             )
             .build()
 
-        runExport(edited, httpFactory, output, onProgress)
+        val delegate = DefaultMediaSourceFactory(httpFactory)
+        val sources = stream.audioUrl?.let { SeparateSoundFactory(delegate, it) } ?: delegate
+        runExport(edited, sources, output, onProgress)
         output
     }
 
     private suspend fun runExport(
         edited: EditedMediaItem,
-        httpFactory: OkHttpDataSource.Factory,
+        sources: MediaSource.Factory,
         output: File,
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.Main) {
@@ -114,7 +124,7 @@ class VideoDownloader(
             context,
             DefaultDecoderFactory.Builder(context).build(),
             Clock.DEFAULT,
-            DefaultMediaSourceFactory(httpFactory),
+            sources,
         )
 
         var transformer: Transformer? = null
@@ -166,6 +176,35 @@ class VideoDownloader(
             }
         } finally {
             runCatching { transformer?.cancel() }
+        }
+    }
+
+    /** Film z YouTube'a: obraz i dzwiek z osobnych adresow, przyciete razem. */
+    private class SeparateSoundFactory(
+        private val delegate: DefaultMediaSourceFactory,
+        private val audioUrl: String,
+    ) : MediaSource.Factory {
+        override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory =
+            apply { delegate.setDrmSessionManagerProvider(provider) }
+
+        override fun setLoadErrorHandlingPolicy(policy: LoadErrorHandlingPolicy): MediaSource.Factory =
+            apply { delegate.setLoadErrorHandlingPolicy(policy) }
+
+        override fun getSupportedTypes(): IntArray = delegate.supportedTypes
+
+        override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+            val clip = mediaItem.clippingConfiguration
+            val whole = mediaItem.buildUpon()
+                .setClippingConfiguration(MediaItem.ClippingConfiguration.UNSET)
+                .build()
+            val film = MergingMediaSource(
+                /* adjustPeriodTimeOffsets = */ true,
+                /* clipDurations = */ true,
+                delegate.createMediaSource(whole),
+                delegate.createMediaSource(whole.buildUpon().setUri(audioUrl).build()),
+            )
+            if (clip == MediaItem.ClippingConfiguration.UNSET) return film
+            return ClippingMediaSource(film, clip.startPositionUs, clip.endPositionUs)
         }
     }
 

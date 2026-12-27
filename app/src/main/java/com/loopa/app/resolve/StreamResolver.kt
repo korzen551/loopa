@@ -28,6 +28,11 @@ data class ResolvedStream(
      * zdjecia, pokazywane przez ekran zamiast wideo.
      */
     val images: List<String> = emptyList(),
+    /**
+     * Osobny plik z dzwiekiem, gdy [url] to sam obraz (YouTube). Odtwarzacz
+     * gra oba naraz; null, gdy dzwiek jest juz w [url].
+     */
+    val audioUrl: String? = null,
 ) {
     val isFresh: Boolean get() = System.currentTimeMillis() < expiresAt
 

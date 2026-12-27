@@ -63,6 +63,20 @@ object PlayUri {
     }
 
     fun trackId(uri: Uri): String? = uri.getQueryParameter("id")
+
+    /**
+     * YouTube daje obraz i dzwiek osobno, wiec dostaje dwa zrodla: zwykly adres
+     * to obraz, a ten - dzwiek tego samego filmu. Null, gdy film jest w jednym pliku.
+     */
+    fun audioPart(uri: Uri): Uri? {
+        if (!isPlayUri(uri) || uri.getQueryParameter("src") != Source.YOUTUBE.name) return null
+        return uri.buildUpon().appendQueryParameter(PART, AUDIO).build()
+    }
+
+    fun isAudioPart(uri: Uri): Boolean = isPlayUri(uri) && uri.getQueryParameter(PART) == AUDIO
+
+    private const val PART = "part"
+    private const val AUDIO = "audio"
 }
 
 object LoopKeys {
